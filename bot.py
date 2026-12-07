@@ -199,15 +199,36 @@ class Bot:
                 return
             if text in {"/start", "/help"}:
                 self.api("sendMessage", chat_id=chat["id"], text=(
-                    "Add the bot to your groups, then tap Add group for each destination. "
-                    "Send or forward a message here to open its delivery checklist. "
-                    "Use /schedules to review or /cancel ID to cancel a schedule."
-                ), reply_markup={"resize_keyboard": True, "keyboard": [[{
-                    "text": "Add group", "request_chat": {
+                    "Telegram Forwarder\n\n"
+                    "Send or forward a message here to choose where and when it goes. "
+                    "To add a destination, invite the bot first, then tap Select group."
+                ), reply_markup={"resize_keyboard": True, "is_persistent": True, "keyboard": [
+                    ["New delivery", "Schedules"],
+                    ["Groups", "Invite bot"],
+                    [{"text": "Select group", "request_chat": {
                         "request_id": 1, "chat_is_channel": False, "bot_is_member": True,
                         "request_title": True,
-                    },
+                    }}],
+                ]})
+                return
+            if text == "Invite bot":
+                self.api("sendMessage", chat_id=chat["id"], text=(
+                    "If the group restricts adding bots, share this invite link with a group admin.\n"
+                    f"https://t.me/{username}?startgroup=add"
+                ), reply_markup={"inline_keyboard": [[{
+                    "text": "Add bot to a group", "url": f"https://t.me/{username}?startgroup=add",
                 }]]})
+                return
+            if text == "New delivery":
+                if self.draft:
+                    self.draft.awaiting = ""
+                self.notify(chat["id"], "Send or forward the message you want to deliver.")
+                return
+            if text in {"Schedules", "Groups"}:
+                reply = self.command(dict(message, text="/" + text.lower()), username)
+                if text == "Schedules" and reply != "No active schedules.":
+                    reply += "\n\nUse /cancel ID to cancel a schedule."
+                self.notify(chat["id"], reply)
                 return
             if self.draft and self.draft.awaiting and text and not text.startswith("/"):
                 self.accept_input(text)
@@ -254,14 +275,14 @@ class Bot:
             [button("Start now", "now"), button("Set start time", "start")],
             [button("Once", "once"), button("Every 5 min", "5m"), button("Every 15 min", "15m")],
             [button("Hourly", "hourly"), button("Daily", "daily"), button("Weekly", "weekly")],
-            [button("Confirm delivery", "confirm")],
+            [button("Discard draft", "discard"), button("Confirm delivery", "confirm")],
         ]
         start = datetime.fromtimestamp(draft.start, MANILA).strftime("%Y-%m-%d %H:%M PHT") if draft.start else "Now"
         repeat = {0: "Once", 300: "Every 5 min", 900: "Every 15 min", 3600: "Hourly",
                   86400: "Daily", 604800: "Weekly"}[draft.interval]
         caption = f"Destinations: {'All groups' if draft.all_groups else len(selected)}\nStart: {start}\nRepeat: {repeat}"
         if not groups:
-            caption += "\nUse Add group to populate this checklist."
+            caption += "\nTap Invite bot, then Select group."
         options = {"chat_id": self.owner, "text": caption, "reply_markup": {"inline_keyboard": rows}}
         if refresh:
             try:
@@ -307,6 +328,11 @@ class Bot:
             return
         self.api("answerCallbackQuery", callback_query_id=query["id"])
         action = query["data"]
+        if action == "discard":
+            self.draft = None
+            self.api("editMessageText", chat_id=self.owner, message_id=draft.panel,
+                     text="Draft discarded.", reply_markup={"inline_keyboard": []})
+            return
         active = {chat_id for _, chat_id in self.groups()}
         draft.selected &= active
         if action.startswith("g:"):
